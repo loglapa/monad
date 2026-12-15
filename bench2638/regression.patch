@@ -1,0 +1,85 @@
+diff --git a/test/vm/unit/emitter_tests.cpp b/test/vm/unit/emitter_tests.cpp
+index 9f03c85..47daa20 100644
+--- a/test/vm/unit/emitter_tests.cpp
++++ b/test/vm/unit/emitter_tests.cpp
+@@ -3079,6 +3079,80 @@ TEST(Emitter, sar_max)
+     ASSERT_EQ(emit.get_stack().get(0), e);
+ }
+ 
++TEST(Emitter, shift_stack_offset_uses_spill_origin)
++{
++    asmjit::JitRuntime rt;
++    uint256_t const value{
++        0x0807060504030201,
++        0x100f0e0d0c0b0a09,
++        0x8887868584838281,
++        0x908f8e8d8c8b8a89};
++    uint256_t const count{129};
++
++    auto const test = [&](EvmOpCode const opcode,
++                          PureEmitterInstrPtr const instr,
++                          uint256_t const &expected) {
++        auto const ir = basic_blocks::BasicBlocksIR::unsafe_from(
++            {PUSH0, PUSH0, DUP1, SWAP2, opcode, SWAP1, RETURN});
++        for (bool const avx : {false, true}) {
++            for (bool const literal_count : {false, true}) {
++                SCOPED_TRACE(std::format(
++                    "opcode={}, avx={}, literal_count={}",
++                    static_cast<unsigned>(opcode),
++                    avx,
++                    literal_count));
++                TestEmitter emit{rt, ir.codesize};
++                (void)emit.begin_new_block(ir.blocks()[0]);
++                emit.push(count);
++                if (!literal_count) {
++                    mov_literal_to_location_type(
++                        emit, 0, Emitter::LocationType::GeneralReg);
++                }
++                emit.push(value);
++                mov_literal_to_location_type(
++                    emit,
++                    1,
++                    avx ? Emitter::LocationType::AvxReg
++                        : Emitter::LocationType::GeneralReg);
++                emit.mov_stack_index_to_stack_offset(1);
++                auto &stack = emit.get_stack();
++                auto const input = stack.get(1);
++                ASSERT_EQ(
++                    avx ? stack.spill_avx_reg(input)
++                        : stack.spill_general_reg(input),
++                    nullptr);
++                ASSERT_TRUE(input->stack_offset());
++                ASSERT_EQ(
++                    input->stack_offset()->moved_from,
++                    avx ? PrevLoc::AvxReg : PrevLoc::GprReg);
++
++                // Keep one copy live so the original and result can be checked.
++                emit.dup(1);
++                emit.swap(2);
++                (emit.*instr)();
++                auto const result = stack.get(stack.top_index());
++                EXPECT_EQ(result->avx_reg().has_value(), avx);
++                EXPECT_EQ(result->general_reg().has_value(), !avx);
++                emit.swap(1);
++                emit.return_();
++
++                auto const entry = emit.finish_contract(rt);
++                TxContext tx_context{};
++                auto ctx = test_context(&tx_context);
++                auto stack_memory = test_stack_memory();
++                entry(&*ctx, stack_memory.get());
++                ASSERT_EQ(ctx->result.status, runtime::StatusCode::Success);
++                EXPECT_EQ(load_le<uint256_t>(ctx->result.offset), value);
++                EXPECT_EQ(load_le<uint256_t>(ctx->result.size), expected);
++            }
++        }
++    };
++
++    test(SHL, &Emitter::shl, value << count);
++    test(SHR, &Emitter::shr, value >> count);
++    test(SAR, &Emitter::sar, sar(count, value));
++}
++
+ TEST(Emitter, shift_literal_by_non_literal_without_free_general_reg)
+ {
+     asmjit::JitRuntime rt;
