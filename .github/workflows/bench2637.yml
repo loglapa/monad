@@ -1,0 +1,36 @@
+name: Monad 2637 paired JIT measurements
+on:
+  push:
+    branches: [bench/2637]
+permissions:
+  contents: read
+jobs:
+  measure:
+    if: github.repository == 'loglapa/monad'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check CPU and fetch pinned dependencies
+        run: |
+          uname -m
+          lscpu | grep -E 'Model name|Hypervisor|CPU.s.:'
+          grep -qw avx2 /proc/cpuinfo
+          git submodule update --init --depth 1 --jobs 4 -- third_party/{asmjit,quill,intx,komihash,cthash,magic_enum,unordered_dense,evmc}
+          docker build -t monad-2637:local bench2637/verify
+      - name: Compare both paths on one logical CPU
+        run: |
+          export MONAD_CPUSET=$(python3 -c 'import os; print(max(os.sched_getaffinity(0)))')
+          echo "CPU $MONAD_CPUSET"
+          bash bench2637/replay.sh benchmark
+          cat bench2637/logs/{baseline,green,fallback}.log
+          cat bench2637/logs/{baseline,alternate}-free.asm.transfer
+      - name: Show build diagnostics
+        if: failure()
+        run: tail -n 35 bench2637/logs/*.log || true

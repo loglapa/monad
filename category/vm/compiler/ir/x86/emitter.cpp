@@ -2277,8 +2277,33 @@ namespace monad::vm::compiler::native
     void Emitter::mov_avx_reg_to_general_reg(
         StackElemRef const elem, int32_t const preferred)
     {
+#if defined(MONAD_COMPILER_EXPERIMENT_AVX_TO_GPR)
+        // A scratch spill would add memory traffic to the register-only move.
+        if (stack_.has_free_avx_reg()) {
+            AvxRegReserv const src_reserv{elem};
+            auto const dst_reserv = insert_general_reg(elem);
+            auto [tmp, tmp_reserv] = alloc_avx_reg();
+            mov_avx_reg_to_gpq256(
+                *elem->avx_reg(),
+                *tmp->avx_reg(),
+                general_reg_to_gpq256(*elem->general_reg()));
+            return;
+        }
+#endif
         mov_avx_reg_to_stack_offset(elem, preferred);
         mov_stack_offset_to_general_reg(elem);
+    }
+
+    void Emitter::mov_avx_reg_to_gpq256(
+        AvxReg const src, AvxReg const scratch, Gpq256 const &gpq)
+    {
+        auto const x = avx_reg_to_xmm(src);
+        auto const t = avx_reg_to_xmm(scratch);
+        as_.vmovq(gpq[0], x);
+        as_.vpextrq(gpq[1], x, 1);
+        as_.vextracti128(t, avx_reg_to_ymm(src), 1);
+        as_.vmovq(gpq[2], t);
+        as_.vpextrq(gpq[3], t, 1);
     }
 
     void Emitter::mov_literal_to_general_reg(StackElemRef const elem)
@@ -2751,14 +2776,7 @@ namespace monad::vm::compiler::native
             auto [dst, dst_reserv] = alloc_general_reg();
             auto [tmp, tmp_reserv] = alloc_avx_reg();
             Gpq256 const &gpq = general_reg_to_gpq256(*dst->general_reg());
-            auto const x = avx_reg_to_xmm(*elem->avx_reg());
-            auto const t = avx_reg_to_xmm(*tmp->avx_reg());
-            // Faster than spilling and reloading the words
-            as_.vmovq(gpq[0], x);
-            as_.vpextrq(gpq[1], x, 1);
-            as_.vextracti128(t, avx_reg_to_ymm(*elem->avx_reg()), 1);
-            as_.vmovq(gpq[2], t);
-            as_.vpextrq(gpq[3], t, 1);
+            mov_avx_reg_to_gpq256(*elem->avx_reg(), *tmp->avx_reg(), gpq);
             array_leading_zeros(gpq, gpq);
             stack_.push(std::move(dst));
         }

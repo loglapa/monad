@@ -705,6 +705,7 @@ namespace monad::vm::compiler::native
 
         void mov_avx_reg_to_general_reg(StackElemRef);
         void mov_avx_reg_to_general_reg(StackElemRef, int32_t preferred_offset);
+        void mov_avx_reg_to_gpq256(AvxReg src, AvxReg scratch, Gpq256 const &);
         void mov_literal_to_general_reg(StackElemRef);
         void mov_stack_offset_to_general_reg(StackElemRef);
 
