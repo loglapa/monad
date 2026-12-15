@@ -1,0 +1,32 @@
+name: Monad 2722 x86 comparison
+on:
+  push:
+    branches: [bench/2722]
+permissions:
+  contents: read
+jobs:
+  measure:
+    if: github.repository == 'loglapa/monad'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Compare on a single logical CPU
+        run: |
+          set -euo pipefail
+          lscpu | grep -E 'Model name|Hypervisor|CPU.s.:'
+          grep -qw avx2 /proc/cpuinfo
+          export MONAD_CPUSET=$(python3 -c 'import os; print(max(os.sched_getaffinity(0)))')
+          export MONAD_IMAGE=monad-2722:local
+          docker build -t "$MONAD_IMAGE" bench2722
+
+          git submodule update --init --depth 1 -- third_party/intx
+          mkdir "$RUNNER_TEMP/out"
+          docker run --rm --network none --cpuset-cpus "$MONAD_CPUSET" --memory 3g -e TIMING=1 -e REPEATS=10 -v "$PWD:/src:ro" -v "$RUNNER_TEMP/out:/out" "$MONAD_IMAGE" /src/bench2722/run.sh /src /out /src/third_party/intx
+          cat "$RUNNER_TEMP"/out/run.*/{medians,timings}.csv
