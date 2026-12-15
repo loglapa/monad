@@ -1,3 +1,4 @@
+#include <category/vm/compiler/ir/x86.hpp>
 #include <category/core/runtime/uint256.hpp>
 #include <category/vm/compiler/ir/basic_blocks.hpp>
 #include <category/vm/compiler/ir/x86/emitter.hpp>
@@ -192,36 +193,31 @@ namespace
         constexpr int32_t transfers = 128;
         constexpr size_t warmup = 10'000;
         constexpr size_t iterations = 300'000;
-        asmjit::JitRuntime rt;
-        std::vector<uint8_t> bytecode{PUSH0};
+        auto rt = std::make_shared<asmjit::JitRuntime>();
+        // Four CALLVALUEs fill the three GPR groups, so the fourth result
+        // naturally uses a SIMD register. Keep that value and a running sum.
+        std::vector<uint8_t> bytecode{
+            CALLVALUE, CALLVALUE, CALLVALUE, CALLVALUE, SWAP3, POP, POP, POP, PUSH0};
         for (int32_t i = 0; i < transfers; ++i) {
-            bytecode.insert(bytecode.end(), {PUSH0, ADD});
+            bytecode.insert(bytecode.end(), {DUP2, NOT, DUP1, ADD, ADD});
         }
         bytecode.insert(bytecode.end(), {PUSH0, RETURN});
         auto const ir =
             BasicBlocksIR::unsafe_from<EvmTraits<revision>>(std::move(bytecode));
-        Emitter emit{rt, ir.codesize};
-        (void)emit.begin_new_block(ir.blocks()[0]);
-        emit.push(1);
-        emit.mov_stack_index_to_general_reg(0);
-        emit.get_stack().spill_literal(emit.get_stack().get(0));
-        for (int32_t i = 0; i < transfers; ++i) {
-            auto const elem = vector_value(emit, distinct);
-            emit.mov_stack_index_to_general_reg(1);
-            use_gprs_only(emit, elem);
-            emit.add();
-        }
-        emit.push(0);
-        emit.return_();
-        auto const entry = emit.finish_contract(rt);
+        auto const program = compile_basic_blocks<EvmTraits<revision>>(
+            rt, ir, {.asm_log_path = measure ? nullptr : "/work/kernel.asm"});
+        auto const entry = program->entrypoint();
+        require(entry != nullptr, "failed to compile EVM kernel");
+        auto const expected = (~uint256_t{7}) * (2 * transfers);
         auto const memory = EvmStackAllocator{0}.allocate();
         monad::vm::test::TestContext ctx;
+        ctx->env.value.bytes[31] = 7;
         ctx->gas_remaining = 1'000'000'000'000LL;
         for (size_t i = 0; i < (measure ? warmup : 1); ++i) {
             entry(&*ctx, memory.get());
         }
         require(ctx->result.status == StatusCode::Success &&
-                    load_le<uint256_t>(ctx->result.size) == 1 + distinct * transfers,
+                    load_le<uint256_t>(ctx->result.size) == expected,
                 "benchmark checksum failed");
         if (measure) {
             auto const start = std::chrono::steady_clock::now();
@@ -230,7 +226,7 @@ namespace
             }
             auto const elapsed = std::chrono::steady_clock::now() - start;
             require(ctx->result.status == StatusCode::Success &&
-                        load_le<uint256_t>(ctx->result.size) == 1 + distinct * transfers,
+                        load_le<uint256_t>(ctx->result.size) == expected,
                     "post-timing checksum failed");
             std::cout << std::chrono::duration<double, std::nano>(elapsed).count() /
                              (iterations * transfers)

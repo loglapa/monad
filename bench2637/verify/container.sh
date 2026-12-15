@@ -71,3 +71,8 @@ done
 clang-format-19 --style=file:/repo/.clang-format --dry-run --Werror \
     "$src/category/vm/compiler/ir/x86/emitter.cpp" \
     "$src/category/vm/compiler/ir/x86/emitter.hpp" > "/logs/$phase-format.log" 2>&1
+
+cp /work/kernel.asm "/logs/$phase-kernel.asm"
+count=$(grep -c 'vpextrq' /work/kernel.asm || true)
+echo "$phase vpextrq count = $count"
+if [[ $phase == alternate ]]; then test "$count" -ge 256; else test "$count" -eq 0; fi
