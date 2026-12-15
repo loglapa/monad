@@ -29,4 +29,3 @@ jobs:
           git submodule update --init --depth 1 -- third_party/intx
           mkdir "$RUNNER_TEMP/out"
           docker run --rm --network none --cpuset-cpus "$MONAD_CPUSET" --memory 3g -e TIMING=1 -e REPEATS=10 -v "$PWD:/src:ro" -v "$RUNNER_TEMP/out:/out" "$MONAD_IMAGE" /src/bench2722/run.sh /src /out /src/third_party/intx
-          cat "$RUNNER_TEMP"/out/run.*/{medians,timings}.csv

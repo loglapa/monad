@@ -168,6 +168,7 @@ writer.writerow(("variant", "kernel", "divisor_bits", "samples", "median_ns_per_
 for key, samples in sorted(groups.items()):
     writer.writerow((*key, len(samples), statistics.median(samples)))
 PY
+    cat "$results"
     echo "Timing samples and medians: $results $run/medians.csv"
 fi
 echo "Finished: $run"
