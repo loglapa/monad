@@ -1,27 +1,18 @@
 diff --git a/category/vm/compiler/ir/x86/emitter.cpp b/category/vm/compiler/ir/x86/emitter.cpp
-index 6f30089..87df799 100644
+index 6f30089..fb5bd1f 100644
 --- a/category/vm/compiler/ir/x86/emitter.cpp
 +++ b/category/vm/compiler/ir/x86/emitter.cpp
-@@ -5227,7 +5227,10 @@ namespace monad::vm::compiler::native
-             discharge_deferred_comparison();
-         }
- 
--        if (value->avx_reg()) {
-+        if (value->avx_reg() ||
-+            (!value->general_reg() && value->stack_offset() &&
-+             value->stack_offset()->moved_from == PrevLoc::AvxReg)) {
-+            mov_stack_elem_to_avx_reg(value);
-             return shift_avx_reg_by_literal<shift_type>(
-                 static_cast<unsigned>(shift), std::move(value));
-         }
-@@ -5280,6 +5283,11 @@ namespace monad::vm::compiler::native
+@@ -5280,6 +5280,14 @@ namespace monad::vm::compiler::native
          }
          else {
              MONAD_DEBUG_ASSERT(value->stack_offset().has_value());
-+            if (value->stack_offset()->moved_from == PrevLoc::AvxReg) {
-+                mov_stack_offset_to_avx_reg(value);
-+                return shift_avx_reg_by_non_literal<shift_type>(
-+                    std::move(shift), std::move(value), live);
++            if constexpr (
++                shift_type == ShiftType::SHL || shift_type == ShiftType::SHR) {
++                if (value->stack_offset()->moved_from == PrevLoc::AvxReg) {
++                    mov_stack_offset_to_avx_reg(value);
++                    return shift_avx_reg_by_non_literal<shift_type>(
++                        std::move(shift), std::move(value), live);
++                }
 +            }
              mov_stack_offset_to_general_reg(value);
              return shift_general_reg_by_non_literal<shift_type>(

@@ -32,7 +32,8 @@ add_executable(emitter_tests
     "${CATEGORY_MAIN_DIR}/test/vm/unit/emitter_tests.cpp"
     "${CATEGORY_MAIN_DIR}/test/vm/unit/test_params.cpp")
 add_executable(check_shift check_shift.cpp)
-foreach(target emitter_tests check_shift)
+add_executable(contracts contracts.cpp)
+foreach(target emitter_tests check_shift contracts)
     monad_compile_options(${target})
     target_link_libraries(${target} PRIVATE
         monad-vm-compiler monad-vm-interpreter monad-vm-runtime

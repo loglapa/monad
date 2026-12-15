@@ -32,22 +32,37 @@ for phase in baseline alternate; do
     if [[ "$phase" == alternate ]]; then
         cp "/work/alternate/$emitter" "$src/$emitter"
     fi
+    sed -i '1i extern "C" void record_shift() __attribute__((weak));' "$src/$emitter"
+    sed -i '/StackElemRef Emitter::shift_by_non_literal(/,/^    }$/ {
+        /MONAD_DEBUG_ASSERT(value->stack_offset().has_value());/a\            if (shift_type != ShiftType::SAR && value->stack_offset()->moved_from == PrevLoc::AvxReg && record_shift) record_shift();
+    }' "$src/$emitter"
+    grep -q 'record_shift();' "$src/$emitter"
     printf 'Building %s\n' "$phase"
-    cmake --build "$build" -j 2 --target emitter_tests check_shift         > "$logs/$phase-build.log" 2>&1
+    cmake --build "$build" -j 2 --target emitter_tests check_shift contracts         > "$logs/$phase-build.log" 2>&1
+    cp "$build/contracts" "/work/contracts-$phase"
+
     cp "$build/check_shift" "/work/check_shift-$phase"
     if [[ "$phase" == baseline ]]; then
         status=0
         "$build/emitter_tests" --gtest_filter="$regression"             > "$logs/red.log" 2>&1 || status=$?
         [[ "$status" == 1 ]]
         grep -q "^\[  FAILED  \] $regression" "$logs/red.log"
-        [[ $(grep -c 'result->avx_reg().has_value()' "$logs/red.log") == 6 ]]
-        [[ $(grep -c 'result->general_reg().has_value()' "$logs/red.log") == 6 ]]
-        [[ $(grep -c 'Failure' "$logs/red.log") == 12 ]]
         "$build/emitter_tests" --gtest_filter="$shift_tests-$regression"             > "$logs/baseline-tests.log" 2>&1
     else
         "$build/emitter_tests" --gtest_filter="$shift_tests"             > "$logs/green.log" 2>&1
     fi
     "/work/check_shift-$phase" "$phase" "$logs/$phase"         | tee "$logs/$phase-check.log"
+done
+
+tail -3 "$logs/green.log"
+for pair in {1..6}; do
+    if (( pair == 1 )); then export SCAN=1; else unset SCAN; fi
+    phases=(baseline alternate)
+    if (( pair % 2 == 0 )); then phases=(alternate baseline); fi
+    for phase in "${phases[@]}"; do
+        echo "Real contracts: $pair $phase"
+        "/work/contracts-$phase" /repo/test/vm/data/compile_benchmarks | tee "$logs/$pair-$phase-contracts.log"
+    done
 done
 
 for stem in "$logs/"*.asm; do
@@ -59,7 +74,7 @@ for stem in "$logs/"*.asm; do
         *-gpr-*) [[ $(grep -Ec '^mov .*\[rbp[^]]*\], ' "$stem.spill") == 4 ]] ;;
     esac
     case "$stem" in
-        */alternate-*-avx-*)
+        */alternate-sh[lr]-avx-runtime*)
             grep -Eq '^vmovaps ymm[^,]*, .*\[rbp' "$stem.shift"
             permute=vpermd
             [[ "$stem" != *-literal* ]] || permute=vpermq

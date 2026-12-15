@@ -1,7 +1,7 @@
-name: Monad 2638 x86 comparison
+name: Monad 2638 contract comparison
 on:
   push:
-    branches: [bench/2638]
+    branches: [bench/2638-real]
 permissions:
   contents: read
 jobs:
@@ -27,7 +27,11 @@ jobs:
           docker build -t "$MONAD_IMAGE" bench2638
 
           cp -R bench2638 "$RUNNER_TEMP/bench"
+          mkdir "$RUNNER_TEMP/fixtures"
+          curl -fsSL https://codeload.github.com/ipsilon/evm-benchmarks/tar.gz/d8b88f4046a87d6b902378cef752591f95427b43 | tar -xz --wildcards --strip-components=3 -C "$RUNNER_TEMP/fixtures" '*/benchmarks/main/*'
+          python3 bench2638/extract.py "$RUNNER_TEMP/fixtures" "$RUNNER_TEMP/bench/inputs"
+          python3 bench2638/corpus.py "$RUNNER_TEMP/bench/inputs"
           git fetch --depth=1 origin 17f6513dd45d462c9bb66a1df1cba72711030214
           git switch --detach 17f6513dd45d462c9bb66a1df1cba72711030214
           git submodule update --init --depth 1 --jobs 4 -- third_party/{asmjit,quill,intx,komihash,cthash,magic_enum,unordered_dense,evmc}
-          MONAD_REPO="$PWD" MONAD_OUT="$RUNNER_TEMP/out" bash "$RUNNER_TEMP/bench/run.sh" benchmark
+          MONAD_REPO="$PWD" MONAD_OUT="$RUNNER_TEMP/out" bash "$RUNNER_TEMP/bench/run.sh" benchmark || { tail -60 "$RUNNER_TEMP"/out/logs/*build.log; exit 1; }

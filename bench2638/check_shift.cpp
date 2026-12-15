@@ -17,6 +17,13 @@
 #include <string_view>
 #include <vector>
 
+static unsigned hits = 0;
+
+extern "C" void record_shift()
+{
+    ++hits;
+}
+
 namespace
 {
     using namespace monad;
@@ -106,7 +113,13 @@ namespace
 
         emit.swap(1);
         emit.checked_debug_comment("shift begin");
+        auto const before = hits;
         (emit.*op.emit)();
+        require(
+            hits - before ==
+                static_cast<unsigned>(
+                    avx_origin && !literal_count && op.opcode != SAR),
+            "incorrect dispatch counter");
         emit.checked_debug_comment("shift end");
 
         auto const result = stack.get(stack.top_index());
@@ -119,7 +132,8 @@ namespace
                 "oversize logical shift must fold to zero");
         }
         else {
-            bool const expect_avx = alternate && avx_origin;
+            bool const expect_avx =
+                alternate && avx_origin && !literal_count && op.opcode != SAR;
             require(
                 result->avx_reg().has_value() == expect_avx &&
                     result->general_reg().has_value() != expect_avx,
